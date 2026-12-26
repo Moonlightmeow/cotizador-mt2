@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cotizador de metros</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<style>
+:root{color-scheme:light;--bg:#eef2f4;--card:#fff;--text:#17242d;--line:#c5d0d7;--acc:#0b6275;--on:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111a20;--card:#1a262e;--text:#e8eef1;--line:#3a4a55;--acc:#6cc7d8;--on:#08202a}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}
+main{max-width:620px;margin:auto}
+h1{font-size:1.5rem}
+h2{font-size:1.05rem;margin:0 0 10px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+label{display:block;font-size:.85rem}
+input{width:100%;margin-top:4px;padding:10px;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px}
+input[type=checkbox]{width:auto;margin-right:6px}
+button{margin-top:10px;padding:11px 14px;font:inherit;font-weight:600;background:var(--acc);color:var(--on);border:0;border-radius:6px;cursor:pointer}
+.res{font-weight:700;margin:10px 0 0}
+li{margin-bottom:8px}
+li button{margin:0 0 0 8px;padding:3px 8px}
+#total{font-size:1.3rem;font-weight:700}
+</style>
+</head>
+<body>
+<main>
+<h1>Cotizador de metros</h1>
+
+<section>
+  <h2>Datos</h2>
+  <div class="g">
+    <label>Tu nombre o empresa<input id="emisor"></label>
+    <label>Cliente<input id="cliente"></label>
+  </div>
+</section>
+
+<section>
+  <h2>Metros cuadrados (m²)</h2>
+  <div class="g">
+    <label>Descripción<input id="d2" placeholder="Ej: Piso living"></label>
+    <label>Largo (m)<input id="l2" inputmode="decimal"></label>
+    <label>Ancho (m)<input id="a2" inputmode="decimal"></label>
+    <label>Precio por m² ($)<input id="p2" inputmode="numeric"></label>
+  </div>
+  <p class="res" id="r2"></p>
+  <button onclick="agregar(2)">Agregar m² a la cotización</button>
+</section>
+
+<section>
+  <h2>Metros cúbicos (m³)</h2>
+  <div class="g">
+    <label>Descripción<input id="d3" placeholder="Ej: Radier"></label>
+    <label>Largo (m)<input id="l3" inputmode="decimal"></label>
+    <label>Ancho (m)<input id="a3" inputmode="decimal"></label>
+    <label>Alto o espesor (m)<input id="h3" inputmode="decimal"></label>
+    <label>Precio por m³ (opcional)<input id="p3" inputmode="numeric"></label>
+  </div>
+  <p class="res" id="r3"></p>
+  <button onclick="agregar(3)">Agregar m³ a la cotización</button>
+</section>
+
+<section>
+  <h2>Plano</h2>
+  <label>Sube imágenes (JPG, PNG) o un PDF<input type="file" id="plano" accept="image/*,application/pdf" multiple onchange="cargar(this)"></label>
+  <p id="estado" role="status"></p>
+  <ul id="planos"></ul>
+</section>
+
+<section>
+  <h2>Cotización</h2>
+  <ul id="lista"></ul>
+  <label><input type="checkbox" id="iva" onchange="pintar()">Sumar IVA (19%)</label>
+  <p id="total"></p>
+  <button onclick="pdf()">Descargar PDF</button>
+  <p id="aviso" role="status"></p>
+</section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const items = [];
+
+// Medidas: acepta 2,5 o 2.5
+const medida = id => {
+  let v = $(id).value.trim();
+  if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
+  return Math.max(0, Number(v) || 0);
+};
+// Precios: acepta 12.500
+const precio = id => Number($(id).value.replace(/\D/g, '')) || 0;
+const num = n => n.toLocaleString('es-CL', {maximumFractionDigits: 3});
+const plata = n => '$' + Math.round(n).toLocaleString('es-CL');
+
+const cant = t => t === 2 ? medida('l2') * medida('a2') : medida('l3') * medida('a3') * medida('h3');
+
+function calcular() {
+  [2, 3].forEach(t => {
+    const q = cant(t);
+    $('r' + t).textContent = num(q) + (t === 2 ? ' m²' : ' m³') + ' = ' + plata(q * precio('p' + t));
+  });
+}
+
+function agregar(t) {
+  const q = cant(t);
+  if (!q) { $('aviso').textContent = 'Completa las medidas antes de agregar.'; $('aviso').scrollIntoView(); return; }
+  const u = t === 2 ? 'm²' : 'm³';
+  items.push({desc: $('d' + t).value || 'Trabajo en ' + u, q, u, p: precio('p' + t), sub: Math.round(q * precio('p' + t))});
+  pintar();
+}
+
+function totales() {
+  const neto = items.reduce((s, i) => s + i.sub, 0);
+  const iva = $('iva').checked ? Math.round(neto * 0.19) : 0;
+  return {neto, iva, total: neto + iva};
+}
+
+function pintar() {
+  $('lista').replaceChildren(...items.map((i, n) => {
+    const li = document.createElement('li');
+    li.textContent = `${i.desc}: ${num(i.q)} ${i.u} × ${plata(i.p)} = ${plata(i.sub)}`;
+    const b = document.createElement('button');
+    b.textContent = 'Quitar';
+    b.onclick = () => { items.splice(n, 1); pintar(); };
+    li.append(b);
+    return li;
+  }));
+  $('total').textContent = 'Total: ' + plata(totales().total);
+  $('aviso').textContent = '';
+}
+
+const planos = [];
+let cargando = 0;
+
+// Convierte imagen o página a JPG con fondo blanco
+function aJpg(fuente, w, h, nombre) {
+  const k = Math.min(1, 2000 / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff';
+  x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(fuente, 0, 0, c.width, c.height);
+  planos.push({nombre, w: c.width, h: c.height, data: c.toDataURL('image/jpeg', 0.85)});
+}
+
+async function cargar(input) {
+  const archivos = [...input.files];
+  input.value = '';
+  cargando++;
+  $('estado').textContent = 'Cargando plano…';
+  const fallidos = [];
+  for (const f of archivos) {
+    try {
+      if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        const d = await pdfjsLib.getDocument({data: await f.arrayBuffer(), isEvalSupported: false}).promise;
+        for (let n = 1; n <= d.numPages; n++) {
+          const pag = await d.getPage(n);
+          const base = pag.getViewport({scale: 1});
+          const vp = pag.getViewport({scale: 2000 / Math.max(base.width, base.height)});
+          const c = document.createElement('canvas');
+          c.width = vp.width; c.height = vp.height;
+          await pag.render({canvasContext: c.getContext('2d'), viewport: vp}).promise;
+          aJpg(c, c.width, c.height, `${f.name} (pág. ${n})`);
+        }
+      } else {
+        const img = new Image();
+        img.src = URL.createObjectURL(f);
+        await img.decode();
+        aJpg(img, img.naturalWidth, img.naturalHeight, f.name);
+        URL.revokeObjectURL(img.src);
+      }
+    } catch (e) { fallidos.push(f.name); }
+  }
+  cargando--;
+  $('estado').textContent = fallidos.length ? 'No se pudo abrir: ' + fallidos.join(', ') + '. Usa JPG, PNG o PDF sin clave.' : '';
+  pintarPlanos();
+}
+
+function pintarPlanos() {
+  $('planos').replaceChildren(...planos.map((pl, n) => {
+    const li = document.createElement('li');
+    const img = new Image();
+    img.src = pl.data; img.alt = pl.nombre; img.width = 90;
+    const b = document.createElement('button');
+    b.textContent = 'Quitar';
+    b.onclick = () => { planos.splice(n, 1); pintarPlanos(); };
+    li.append(img, ' ' + pl.nombre, b);
+    return li;
+  }));
+}
+
+function pdf() {
+  if (cargando) { $('aviso').textContent = 'Espera a que termine de cargar el plano.'; return; }
+  if (!items.length) { $('aviso').textContent = 'Agrega al menos un ítem.'; return; }
+  if (!window.jspdf) { $('aviso').textContent = 'No cargó el generador de PDF. Conéctate a internet y recarga.'; return; }
+  const doc = new window.jspdf.jsPDF();
+  // La fuente estándar no dibuja bien ² y ³
+  const t = s => s.replace(/²/g, '2').replace(/³/g, '3');
+  doc.setFontSize(18);
+  doc.text('Cotización', 14, 18);
+  doc.setFontSize(11);
+  doc.text('Fecha: ' + new Date().toLocaleDateString('es-CL'), 14, 27);
+  doc.text('De: ' + ($('emisor').value || '-'), 14, 34);
+  doc.text('Cliente: ' + ($('cliente').value || '-'), 14, 41);
+  doc.autoTable({
+    startY: 48,
+    head: [['Descripción', 'Cantidad', 'Precio unitario', 'Subtotal']],
+    body: items.map(i => [t(i.desc), num(i.q) + ' ' + t(i.u), plata(i.p), plata(i.sub)]),
+    headStyles: {fillColor: [11, 98, 117]}
+  });
+  const {neto, iva, total} = totales();
+  const filas = [['Neto', plata(neto)]];
+  if (iva) filas.push(['IVA 19%', plata(iva)]);
+  filas.push(['TOTAL', plata(total)]);
+  doc.autoTable({startY: doc.lastAutoTable.finalY + 6, body: filas, theme: 'plain',
+    margin: {left: 120}, styles: {halign: 'right', fontStyle: 'bold'}});
+  // Un plano por página, orientada según su forma
+  planos.forEach(pl => {
+    doc.addPage('a4', pl.w > pl.h ? 'landscape' : 'portrait');
+    const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+    const k = Math.min((W - 20) / pl.w, (H - 30) / pl.h);
+    doc.setFontSize(11);
+    doc.text(doc.splitTextToSize('Plano: ' + pl.nombre, W - 20)[0], 10, 12);
+    doc.addImage(pl.data, 'JPEG', (W - pl.w * k) / 2, 20, pl.w * k, pl.h * k);
+  });
+  doc.save('cotizacion.pdf');
+}
+
+document.addEventListener('input', calcular);
+calcular();
+pintar();
+</script>
+</body>
+</html>
